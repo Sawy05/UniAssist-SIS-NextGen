@@ -452,22 +452,28 @@ class Phase3Store {
   private enrichSession(sess: RawTimetableSession) {
     const sec = this.sectionMap.get(sess.section_id);
     const course = sec ? this.courseMap.get(sec.course_id) : undefined;
+    const dept = course ? this.deptMap.get(course.department_id) : undefined;
     const inst = this.instructorMap.get(sess.instructor_id || sec?.instructor_id || "");
     const room = this.roomMap.get(sess.room_id);
     const slot = this.slotMap.get(sess.slot_id);
+    const startHour = parseInt((slot?.start_time || "09:00").split(":")[0], 10) || 9;
+    const periodNum = startHour < 11 ? 1 : startHour < 13 ? 2 : startHour < 15 ? 3 : 4;
+    const secNum = parseInt(String(sec?.section_number || "1").replace(/\D/g, ""), 10) || 1;
     return {
       session_id: sess.session_id,
       section_id: sess.section_id,
       course_id: sec?.course_id || "",
       course_name: course?.course_name || sec?.course_id || "",
       department_id: course?.department_id || "",
+      department_name: dept?.department_name || course?.department_id || "",
       year_level: course?.year_level || 1,
       credits: course?.credits || 3,
-      session_type: sess.session_type,
-      day_of_week: slot?.day_of_week || "Monday",
+      section_number: secNum,
+      session_type: (sess.session_type as "Lecture" | "Lab" | "Tutorial") || "Lecture",
+      day_of_week: (slot?.day_of_week as any) || "Monday",
       start_time: slot?.start_time || "09:00",
       end_time: slot?.end_time || "10:30",
-      period: slot?.period || "Morning",
+      period: periodNum as 1 | 2 | 3 | 4,
       room_id: sess.room_id,
       building: room?.building || "Main",
       room_number: room?.room_number || sess.room_id,
@@ -476,6 +482,7 @@ class Phase3Store {
       group_number: sec?.group_number ?? null,
       lab_subgroup: sess.lab_subgroup || sec?.lab_subgroup || null,
       lecture_group_key: sess.lecture_group_key || sec?.lecture_group_key || null,
+      is_enrolled: true,
     };
   }
 
@@ -600,113 +607,90 @@ class Phase3Store {
     const act = detail.activity;
     const hist = detail.semester_history;
 
-    const deptStudents = this.students.filter((s) => s.department_id === st.department_id);
-    const higherCount = deptStudents.filter((s) => s.gpa > st.gpa).length;
-    const percentile = Math.max(
-      1,
-      Math.min(99, Math.round(((deptStudents.length - higherCount) / Math.max(1, deptStudents.length)) * 100))
-    );
-
-    const gpa_trend = hist.map((h) => ({
-      semester: h.semester,
-      semester_gpa: h.semester_gpa,
-      semester_average: h.semester_average,
-      credits_passed: h.credits_passed,
-    }));
-
-    const gradeCountMap = new Map<string, number>();
+    const distribution: Record<string, number> = {};
+    let totalAttempted = 0;
+    let totalPassed = 0;
+    let numericSum = 0;
     for (const g of grades) {
-      gradeCountMap.set(g.letter_grade, (gradeCountMap.get(g.letter_grade) || 0) + 1);
+      distribution[g.letter_grade] = (distribution[g.letter_grade] || 0) + 1;
+      totalAttempted += g.credits;
+      if (g.numeric_grade >= 50 && g.letter_grade !== "F") totalPassed += g.credits;
+      numericSum += g.numeric_grade;
     }
-    const order = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F"];
-    const grade_distribution = order
-      .filter((l) => gradeCountMap.has(l))
-      .map((l) => ({ letter: l, count: gradeCountMap.get(l) || 0 }));
+    const overallAvgNumeric = grades.length > 0 ? Math.round((numericSum / grades.length) * 10) / 10 : 80;
 
-    const early_warning_signals: {
-      signal: string;
-      severity: "high" | "medium" | "low";
-      metric: string;
-      recommendation: string;
-    }[] = [];
+    const riskFlags: string[] = [];
+    const actionPlan: string[] = [];
+    let riskScore = 10;
 
     if (st.gpa < 2.0) {
-      early_warning_signals.push({
-        signal: "Cumulative GPA Below 2.0 Threshold",
-        severity: "high",
-        metric: `${st.gpa.toFixed(2)} GPA`,
-        recommendation: "Schedule mandatory advisor check-in and prioritize failed course retakes.",
-      });
+      riskScore += 45;
+      riskFlags.push(`Cumulative GPA (${st.gpa.toFixed(2)}) is below 2.0 threshold`);
+      actionPlan.push("Schedule mandatory advisor check-in and prioritize failed course retakes.");
     } else if (st.gpa < 2.5) {
-      early_warning_signals.push({
-        signal: "Moderate Academic Margin",
-        severity: "medium",
-        metric: `${st.gpa.toFixed(2)} GPA`,
-        recommendation: "Cap semester load at 12-15 credits and attend weekly TA office hours.",
-      });
+      riskScore += 20;
+      riskFlags.push(`Moderate academic margin (${st.gpa.toFixed(2)} GPA)`);
+      actionPlan.push("Cap semester load at 12-15 credits and attend weekly TA office hours.");
     }
 
     if (act.attendance_pct < 75) {
-      early_warning_signals.push({
-        signal: "Low Lecture/Lab Attendance",
-        severity: "high",
-        metric: `${act.attendance_pct}% Attendance`,
-        recommendation: "Increase weekly attendance above 85% to stay eligible for final exams.",
-      });
+      riskScore += 30;
+      riskFlags.push(`Low lecture/lab attendance (${act.attendance_pct}%)`);
+      actionPlan.push("Increase weekly attendance above 85% to stay eligible for final exams.");
     }
 
     if (act.late_submissions >= 3) {
-      early_warning_signals.push({
-        signal: "Frequent Late Assignment Submissions",
-        severity: "medium",
-        metric: `${act.late_submissions} Late Tasks`,
-        recommendation: "Use the Tasks tab deadlines checklist to plan submissions 48h early.",
-      });
+      riskScore += 15;
+      riskFlags.push(`${act.late_submissions} late assignment submissions logged`);
+      actionPlan.push("Use the Tasks tab deadlines checklist to plan submissions 48h early.");
     }
 
-    if (early_warning_signals.length === 0) {
-      early_warning_signals.push({
-        signal: "Strong Academic Momentum",
-        severity: "low",
-        metric: `${act.attendance_pct}% Attendance • ${st.gpa.toFixed(2)} GPA`,
-        recommendation: "On track for timely graduation; consider honors research or elective depth.",
-      });
+    if (actionPlan.length === 0) {
+      actionPlan.push("Maintain strong momentum; consider honors electives or research tracks.");
     }
 
-    const strength_areas: string[] = [];
-    const improvement_areas: string[] = [];
-    const sortedByGrade = [...grades].sort((a, b) => b.numeric_grade - a.numeric_grade);
-    for (const g of sortedByGrade.slice(0, 3)) {
-      strength_areas.push(`${g.course_id} (${g.course_name}) — ${g.letter_grade} (${g.numeric_grade}%)`);
-    }
-    for (const g of sortedByGrade.slice(-3).reverse()) {
-      if (g.numeric_grade < 75) {
-        improvement_areas.push(`${g.course_id} (${g.course_name}) — ${g.letter_grade} (${g.numeric_grade}%)`);
-      }
-    }
-    if (improvement_areas.length === 0) {
-      improvement_areas.push("Maintain consistent quiz scores across advanced Year 3-4 electives.");
-    }
+    riskScore = Math.min(100, riskScore);
+    const risk_level =
+      riskScore >= 75
+        ? "Critical Risk"
+        : riskScore >= 50
+        ? "High Risk"
+        : riskScore >= 25
+        ? "Moderate Risk"
+        : "Low Risk";
+
+    const top_courses = [...grades]
+      .sort((a, b) => b.numeric_grade - a.numeric_grade)
+      .slice(0, 5)
+      .map((g) => ({
+        course_id: g.course_id,
+        course_name: g.course_name,
+        letter_grade: g.letter_grade,
+        numeric_grade: g.numeric_grade,
+      }));
 
     return {
-      student_id: st.student_id,
-      cumulative_gpa: st.gpa,
-      total_credits: st.completed_credits,
-      department_rank_estimate: higherCount + 1,
-      percentile,
-      gpa_trend,
-      attendance_vs_gpa: [
-        {
-          attendance_pct: act.attendance_pct,
-          gpa: st.gpa,
-          study_hours: act.study_hours_per_week,
-          quiz_avg: act.quiz_avg,
-        },
-      ],
-      grade_distribution,
-      early_warning_signals,
-      strength_areas,
-      improvement_areas,
+      student: st,
+      summaries: hist,
+      distribution,
+      metrics: {
+        total_credits_attempted: totalAttempted || st.completed_credits,
+        total_credits_passed: totalPassed || st.completed_credits,
+        overall_avg_numeric: overallAvgNumeric,
+        avg_attendance: Math.round(act.attendance_pct),
+        avg_study_hrs: Math.round(act.study_hours_per_week),
+        total_late_submissions: act.late_submissions,
+        avg_lms_logins: Math.round(act.lms_login_frequency_per_week),
+        preferred_study_period: act.preferred_study_period || "Morning",
+      },
+      early_warning: {
+        risk_score: riskScore,
+        risk_level,
+        risk_flags: riskFlags,
+        action_plan: actionPlan,
+        is_at_risk: riskScore >= 40,
+      },
+      top_courses,
     };
   }
 
@@ -716,11 +700,8 @@ class Phase3Store {
     const passedCourses = new Set<string>();
     const failedCourses = new Set<string>();
     for (const g of grades) {
-      if (g[2] >= 50 && g[3] !== "F") {
-        passedCourses.add(g[0]);
-      } else {
-        failedCourses.add(g[0]);
-      }
+      if (g[2] >= 50 && g[3] !== "F") passedCourses.add(g[0]);
+      else failedCourses.add(g[0]);
     }
 
     const deptProgramCourses = new Set(
@@ -730,17 +711,15 @@ class Phase3Store {
     const recommendations: any[] = [];
     for (const c of this.courses) {
       if (passedCourses.has(c.course_id)) continue;
-
       const prereqMet = !c.prerequisite_course_id || passedCourses.has(c.prerequisite_course_id);
+      if (!prereqMet) continue;
+
       const isFailedRetake = failedCourses.has(c.course_id) && !passedCourses.has(c.course_id);
       const inDeptProgram = deptProgramCourses.has(c.course_id) || c.department_id === raw.department_id;
-
-      // Skip courses from totally unrelated departments unless year 1 shared
       if (!inDeptProgram && c.year_level > 1 && c.course_type === "Major") continue;
 
       const unlocked = this.unlockedByCourse.get(c.course_id) || [];
-
-      const prereqScore = prereqMet ? 25 : 0;
+      const prereqScore = 25;
       const yearDiff = Math.abs(c.year_level - raw.year_level);
       const curriculumScore = c.year_level <= raw.year_level ? 35 : yearDiff === 1 ? 22 : 8;
       const retakeScore = isFailedRetake ? 35 : 0;
@@ -753,74 +732,56 @@ class Phase3Store {
         prereqScore + curriculumScore + retakeScore + requiredScore + deptScore + unlockScore
       );
 
-      let eligibility_status: "Eligible" | "Recommended" | "Locked" = "Eligible";
-      if (!prereqMet) eligibility_status = "Locked";
-      else if (totalScore >= 95) eligibility_status = "Recommended";
+      const rationale: string[] = [];
+      if (isFailedRetake) rationale.push("Priority retake for failed course");
+      if (c.is_required) rationale.push("Core degree requirement");
+      if (unlocked.length > 0) rationale.push(`Unlocks ${unlocked.length} downstream course(s)`);
+      if (rationale.length === 0) rationale.push("Matches department curriculum progression");
 
-      const reasons: string[] = [];
-      if (isFailedRetake) reasons.push("Priority retake for failed course");
-      if (c.is_required) reasons.push("Core degree requirement");
-      if (unlocked.length > 0) reasons.push(`Unlocks ${unlocked.length} downstream course(s)`);
-      if (!prereqMet && c.prerequisite_course_id) {
-        reasons.push(`Requires ${c.prerequisite_course_id} first`);
-      }
-
+      const dept = this.deptMap.get(c.department_id);
       recommendations.push({
         course_id: c.course_id,
         course_name: c.course_name,
-        department_id: c.department_id,
+        department_name: dept?.department_name || c.department_id,
         year_level: c.year_level,
         credits: c.credits,
-        course_type: c.course_type,
         prerequisite_course_id: c.prerequisite_course_id,
+        match_percentage: Math.min(99, Math.round((totalScore / 155) * 100)),
         score: totalScore,
-        eligibility_status,
-        is_failed_retake: isFailedRetake,
-        unlocks_count: unlocked.length,
-        reasons,
-        score_breakdown: {
-          curriculum_alignment: curriculumScore,
-          prerequisite_readiness: prereqScore,
-          retake_priority: retakeScore,
-          degree_requirement: requiredScore,
-          department_fit: deptScore,
-          unlock_impact: unlockScore,
-        },
+        is_core: Boolean(c.is_required),
+        rationale,
+        difficulty_rating: c.year_level >= 3 ? "Rigorous" : c.year_level === 2 ? "Moderate" : "Light",
+        urgency: isFailedRetake || c.is_required ? "High" : totalScore >= 95 ? "Recommended" : "Medium",
       });
     }
 
-    recommendations.sort((a, b) => {
-      if (a.eligibility_status === "Locked" && b.eligibility_status !== "Locked") return 1;
-      if (a.eligibility_status !== "Locked" && b.eligibility_status === "Locked") return -1;
-      return b.score - a.score;
-    });
-
-    // Mark suggested bundle up to targetCredits
-    let creditSum = 0;
-    const bundle: string[] = [];
-    for (const r of recommendations) {
-      if (r.eligibility_status === "Locked") continue;
-      if (creditSum + r.credits <= targetCredits) {
-        creditSum += r.credits;
-        bundle.push(r.course_id);
-      }
-    }
-
+    recommendations.sort((a, b) => b.score - a.score);
     return {
       student_id: raw.student_id,
       target_credits: targetCredits,
-      recommended_bundle: bundle,
-      bundle_credits: creditSum,
-      recommendations: recommendations.slice(0, 35),
+      recommendations: recommendations.slice(0, 25),
     };
   }
 
   public getStudentDegreeAudit(studentId: string) {
     const raw = this.studentMap.get(studentId) || this.students[0];
+    const dept = this.deptMap.get(raw.department_id);
     const grades = this.gradesByStudent[raw.student_id] || [];
     const passedMap = new Map<string, RawGradeTuple>();
     for (const g of grades) {
       if (g[2] >= 50 && g[3] !== "F") passedMap.set(g[0], g);
+    }
+
+    const enrolledCourseIds = new Set<string>();
+    let inProgressCredits = 0;
+    for (const secId of this.studentSections.get(raw.student_id) || []) {
+      const sec = this.sectionMap.get(secId);
+      if (sec && !enrolledCourseIds.has(sec.course_id)) {
+        enrolledCourseIds.add(sec.course_id);
+        if (!passedMap.has(sec.course_id)) {
+          inProgressCredits += this.courseMap.get(sec.course_id)?.credits || 3;
+        }
+      }
     }
 
     const deptCourses = this.courses.filter(
@@ -829,54 +790,64 @@ class Phase3Store {
         (this.programCoursesByDept.get(raw.department_id) || []).some((pc) => pc.course_id === c.course_id)
     );
 
-    const enrolledCourseIds = new Set<string>();
-    for (const secId of this.studentSections.get(raw.student_id) || []) {
-      const sec = this.sectionMap.get(secId);
-      if (sec) enrolledCourseIds.add(sec.course_id);
+    const year_breakdown: Record<
+      string,
+      { total_required_credits: number; earned_credits: number; completion_pct: number; is_completed: boolean }
+    > = {};
+    for (const yr of [1, 2, 3, 4]) {
+      const yrCourses = deptCourses.filter((c) => c.year_level === yr);
+      const reqCr = yrCourses.reduce((s, c) => s + c.credits, 0) || 30;
+      const earnCr = yrCourses
+        .filter((c) => passedMap.has(c.course_id))
+        .reduce((s, c) => s + c.credits, 0);
+      const pct = Math.min(100, Math.round((earnCr / Math.max(1, reqCr)) * 100));
+      year_breakdown[`Year ${yr}`] = {
+        total_required_credits: reqCr,
+        earned_credits: earnCr,
+        completion_pct: pct,
+        is_completed: pct >= 95,
+      };
     }
 
     let earnedCredits = 0;
-    for (const g of passedMap.values()) earnedCredits += g[4];
-
-    const categoriesMap = new Map<
-      string,
-      { category: string; earned_credits: number; required_credits: number; courses: any[] }
-    >();
-
-    for (const c of deptCourses) {
-      const cat = c.course_type || "Core";
-      if (!categoriesMap.has(cat)) {
-        categoriesMap.set(cat, {
-          category: cat,
-          earned_credits: 0,
-          required_credits: 0,
-          courses: [],
-        });
-      }
-      const bucket = categoriesMap.get(cat)!;
-      bucket.required_credits += c.credits;
-      const g = passedMap.get(c.course_id);
-      const status = g ? "Completed" : enrolledCourseIds.has(c.course_id) ? "In Progress" : "Remaining";
-      if (g) bucket.earned_credits += c.credits;
-      bucket.courses.push({
-        course_id: c.course_id,
-        course_name: c.course_name,
-        credits: c.credits,
-        year_level: c.year_level,
-        status,
-        grade: g ? g[3] : null,
+    const passed_courses: any[] = [];
+    for (const [cid, g] of passedMap.entries()) {
+      earnedCredits += g[4];
+      passed_courses.push({
+        course_id: cid,
+        course_name: this.courseMap.get(cid)?.course_name || cid,
+        letter_grade: g[3],
+        numeric_grade: g[2],
+        credits: g[4],
       });
     }
 
-    const totalRequired = Math.max(120, Array.from(categoriesMap.values()).reduce((s, b) => s + b.required_credits, 0));
+    const totalRequired = 132;
+    const remainingCredits = Math.max(0, totalRequired - earnedCredits);
+    const completionPct = Math.min(100, Math.round((earnedCredits / totalRequired) * 100));
+    const unmet_prerequisites = deptCourses
+      .filter((c) => c.prerequisite_course_id && !passedMap.has(c.prerequisite_course_id) && !passedMap.has(c.course_id))
+      .map((c) => `${c.course_id} requires ${c.prerequisite_course_id}`)
+      .slice(0, 8);
 
     return {
       student_id: raw.student_id,
-      department_id: raw.department_id,
-      total_earned_credits: earnedCredits,
+      student_name: raw.student_name,
+      department_name: dept?.department_name || raw.department_id,
+      year_level: raw.year_level,
+      cgpa: raw.gpa,
+      academic_standing: raw.academic_standing,
       total_required_credits: totalRequired,
-      completion_percentage: Math.min(100, Math.round((earnedCredits / totalRequired) * 100)),
-      categories: Array.from(categoriesMap.values()),
+      total_earned_credits: earnedCredits,
+      in_progress_credits: inProgressCredits,
+      remaining_credits: remainingCredits,
+      completion_pct: completionPct,
+      semesters_needed: Math.max(1, Math.ceil(remainingCredits / 15)),
+      status: completionPct >= 85 ? "Senior Standing / Graduating" : raw.academic_standing,
+      status_color: raw.gpa >= 3.6 ? "emerald" : raw.gpa >= 2.0 ? "blue" : "amber",
+      year_breakdown,
+      passed_courses,
+      unmet_prerequisites,
     };
   }
 
@@ -884,12 +855,16 @@ class Phase3Store {
     const raw = this.studentMap.get(studentId) || this.students[0];
     const grades = this.gradesByStudent[raw.student_id] || [];
     const passedSet = new Set<string>();
-    const failedSet = new Set<string>();
-    const gradeMap = new Map<string, string>();
+    const gradeMap = new Map<string, RawGradeTuple>();
     for (const g of grades) {
-      gradeMap.set(g[0], g[3]);
+      gradeMap.set(g[0], g);
       if (g[2] >= 50 && g[3] !== "F") passedSet.add(g[0]);
-      else failedSet.add(g[0]);
+    }
+
+    const enrolledSet = new Set<string>();
+    for (const secId of this.studentSections.get(raw.student_id) || []) {
+      const sec = this.sectionMap.get(secId);
+      if (sec) enrolledSet.add(sec.course_id);
     }
 
     const relevantCourses = this.courses.filter(
@@ -900,20 +875,23 @@ class Phase3Store {
 
     const nodes = relevantCourses.map((c) => {
       const prereqPassed = !c.prerequisite_course_id || passedSet.has(c.prerequisite_course_id);
-      let status: "passed" | "failed" | "unlocked" | "locked" = "unlocked";
-      if (passedSet.has(c.course_id)) status = "passed";
-      else if (failedSet.has(c.course_id)) status = "failed";
+      let status: "completed" | "in_progress" | "unlocked" | "locked" = "unlocked";
+      if (passedSet.has(c.course_id)) status = "completed";
+      else if (enrolledSet.has(c.course_id)) status = "in_progress";
       else if (!prereqPassed) status = "locked";
 
+      const g = gradeMap.get(c.course_id);
       return {
         course_id: c.course_id,
         course_name: c.course_name,
         year_level: c.year_level,
         credits: c.credits,
+        department_id: c.department_id,
         prerequisite_course_id: c.prerequisite_course_id,
-        unlocks: this.unlockedByCourse.get(c.course_id) || [],
         status,
-        grade: gradeMap.get(c.course_id) || null,
+        grade: g ? g[3] : undefined,
+        numeric_grade: g ? g[2] : undefined,
+        syllabus: c.description || "",
       };
     });
 
@@ -981,7 +959,7 @@ class Phase3Store {
 
   public simulateGPA(
     studentId: string,
-    simulatedCourses: { course_id: string; credits: number; expected_grade: string }[]
+    simulatedCourses: { course_id: string; credits: number; expected_grade?: string; target_grade?: string }[]
   ) {
     const raw = this.studentMap.get(studentId) || this.students[0];
     const grades = this.gradesByStudent[raw.student_id] || [];
@@ -995,7 +973,8 @@ class Phase3Store {
     let simCredits = 0;
     let simPoints = 0;
     for (const sc of simulatedCourses) {
-      const pts = LETTER_GRADE_POINTS[sc.expected_grade] ?? 3.0;
+      const gradeKey = sc.target_grade || sc.expected_grade || "B";
+      const pts = LETTER_GRADE_POINTS[gradeKey] ?? 3.0;
       simCredits += sc.credits;
       simPoints += pts * sc.credits;
     }
@@ -1009,7 +988,9 @@ class Phase3Store {
       student_id: raw.student_id,
       current_gpa: raw.gpa,
       current_credits: currentCredits,
-      simulated_semester_gpa: semesterGpa,
+      simulated_term_credits: simCredits,
+      simulated_term_gpa: semesterGpa,
+      projected_cumulative_credits: totalCredits,
       projected_cumulative_gpa: projectedGpa,
       gpa_delta: Number((projectedGpa - raw.gpa).toFixed(2)),
       projected_standing:
@@ -1018,6 +999,7 @@ class Phase3Store {
           : projectedGpa >= 2.0
           ? "Good Standing"
           : "Academic Warning",
+      honors_status: projectedGpa >= 3.6 ? "Dean's Honor Eligibility" : "Standard Track",
     };
   }
 
