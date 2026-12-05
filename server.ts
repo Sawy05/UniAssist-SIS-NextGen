@@ -33,7 +33,12 @@ async function startServer() {
     const department_id =
       typeof req.query.department_id === "string" ? req.query.department_id : undefined;
     const year_level = req.query.year_level ? Number(req.query.year_level) : undefined;
-    const standing = typeof req.query.standing === "string" ? req.query.standing : undefined;
+    const standing =
+      typeof req.query.standing === "string"
+        ? req.query.standing
+        : typeof req.query.academic_standing === "string"
+        ? req.query.academic_standing
+        : undefined;
     const limit = req.query.limit ? Number(req.query.limit) : 25;
     const offset = req.query.offset ? Number(req.query.offset) : 0;
 
@@ -66,6 +71,15 @@ async function startServer() {
   });
 
   app.get("/api/students/:id/recommend", (req, res) => {
+    try {
+      const targetCredits = req.query.target_credits ? Number(req.query.target_credits) : 15;
+      res.json(phase3Store.getStudentRecommendations(req.params.id, targetCredits));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/recommendations", (req, res) => {
     try {
       const targetCredits = req.query.target_credits ? Number(req.query.target_credits) : 15;
       res.json(phase3Store.getStudentRecommendations(req.params.id, targetCredits));

@@ -90,7 +90,8 @@ export async function fetchStudentDetail(studentId: string): Promise<Student> {
   try {
     const res = await fetch(`${API_BASE}/api/students/${studentId}`);
     if (!res.ok) throw new Error("Student not found");
-    return await res.json();
+    const data = await res.json();
+    return data.student ?? data;
   } catch (err) {
     return getStudentById(studentId);
   }
