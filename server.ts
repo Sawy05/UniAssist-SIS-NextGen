@@ -1,293 +1,351 @@
-import express, { Request, Response } from "express";
+import express from "express";
 import path from "path";
-import dotenv from "dotenv";
+import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
-import {
-  STUDENTS,
-  DEPARTMENTS,
-  COURSES,
-  MASTER_TIMETABLE_SESSIONS,
-  KNOWLEDGE_BASE_ITEMS,
-} from "./src/data/sisMockData";
-import {
-  getStudentById,
-  calculateCourseRecommendations,
-  performDegreeAudit,
-  buildPrerequisiteTree,
-  getAcademicAnalytics,
-  simulateGPA,
-  getPersonalTimetable,
-  searchAcademicKnowledgeBase,
-  synthesizePedagogicalAnswer,
-} from "./src/services/sisEngine";
+import { phase3Store } from "./src/services/phase3Store.js";
 
-dotenv.config();
-
-const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
-const isProd = process.env.NODE_ENV === "production";
-
-app.use(express.json());
-
-// Initialize Gemini SDK if API key is provided
-let geminiClient: GoogleGenAI | null = null;
-if (process.env.GEMINI_API_KEY) {
-  try {
-    geminiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  } catch (err) {
-    console.warn("Could not initialize GoogleGenAI client:", err);
-  }
-}
-
-// ---------------- REST API ENDPOINTS ---------------- //
-
-// 1. Health & Directory
-app.get("/api/health", (_req: Request, res: Response) => {
-  res.json({
-    status: "healthy",
-    timestamp: new Date().toISOString(),
-    service: "UniAssist SIS Micro-Engine",
-    version: "2.5.0-production",
-  });
-});
-
-// 2. System Stats
-app.get("/api/system-stats", (_req: Request, res: Response) => {
-  res.json({
-    total_students: 2000,
-    total_courses: COURSES.length,
-    total_enrollments: 31448,
-    total_grades_logged: 26030,
-    knowledge_base_qa_count: 231,
-    departments: DEPARTMENTS,
-  });
-});
-
-// 3. Departments
-app.get("/api/departments", (_req: Request, res: Response) => {
-  res.json({
-    departments: DEPARTMENTS,
-  });
-});
-
-// 4. Students list with search & department filters
-app.get("/api/students", (req: Request, res: Response) => {
-  const search = ((req.query.search as string) || "").toLowerCase();
-  const dept = (req.query.department_id as string) || "";
-  const standing = (req.query.academic_standing as string) || "";
-
-  let list = STUDENTS;
-  if (search) {
-    list = list.filter(
-      (s) =>
-        s.student_name.toLowerCase().includes(search) ||
-        s.student_id.toLowerCase().includes(search) ||
-        s.department_name.toLowerCase().includes(search)
-    );
-  }
-  if (dept) {
-    list = list.filter((s) => s.department_id === dept);
-  }
-  if (standing) {
-    list = list.filter((s) => s.academic_standing === standing);
-  }
-
-  res.json({
-    total: list.length,
-    students: list,
-  });
-});
-
-// 5. Student detail
-app.get("/api/students/:id", (req: Request, res: Response) => {
-  const student = getStudentById(req.params.id);
-  res.json(student);
-});
-
-// 6. Course Recommendations
-app.get("/api/students/:id/recommendations", (req: Request, res: Response) => {
-  const topN = req.query.top_n ? parseInt(req.query.top_n as string, 10) : 6;
-  const recs = calculateCourseRecommendations(req.params.id, topN);
-  res.json({
-    student_id: req.params.id,
-    recommendations_count: recs.length,
-    recommendations: recs,
-  });
-});
-
-// 7. Degree Audit
-app.get("/api/students/:id/degree-audit", (req: Request, res: Response) => {
-  const audit = performDegreeAudit(req.params.id);
-  res.json(audit);
-});
-
-// 8. Prerequisite Tree DAG
-app.get("/api/students/:id/prerequisite-tree", (req: Request, res: Response) => {
-  const nodes = buildPrerequisiteTree(req.params.id);
-  res.json({
-    student_id: req.params.id,
-    nodes,
-  });
-});
-
-// 9. Academic Analytics & Risk
-app.get("/api/students/:id/analytics", (req: Request, res: Response) => {
-  const analytics = getAcademicAnalytics(req.params.id);
-  res.json(analytics);
-});
-
-// 10. Courses Catalog
-app.get("/api/courses", (req: Request, res: Response) => {
-  const dept = req.query.department_id as string;
-  const year = req.query.year_level ? parseInt(req.query.year_level as string, 10) : null;
-
-  let courses = COURSES;
-  if (dept) {
-    courses = courses.filter((c) => c.department_id === dept);
-  }
-  if (year) {
-    courses = courses.filter((c) => c.year_level === year);
-  }
-  res.json({
-    total: courses.length,
-    courses,
-  });
-});
-
-// 11. Personal Timetable
-app.get("/api/courses/timetables/personal", (req: Request, res: Response) => {
-  const studentId = (req.query.student_id as string) || "FCDS20260001";
-  const sessions = getPersonalTimetable(studentId);
-  const student = getStudentById(studentId);
-
-  res.json({
-    student_id: studentId,
-    student_name: student.student_name,
-    term: "Fall 2026",
-    total_sessions: sessions.length,
-    sessions,
-  });
-});
-
-// 12. Group Timetables
-app.get("/api/courses/timetables/groups", (req: Request, res: Response) => {
-  const deptId = (req.query.department_id as string) || "DSAI";
-  const yearLevel = req.query.year_level ? parseInt(req.query.year_level as string, 10) : 1;
-  const groupId = req.query.group_id ? parseInt(req.query.group_id as string, 10) : 1;
-
-  const sessions = MASTER_TIMETABLE_SESSIONS.filter(
-    (s) => s.department_id === deptId && s.year_level === yearLevel
-  );
-
-  res.json({
-    department_id: deptId,
-    year_level: yearLevel,
-    group_id: groupId,
-    sessions,
-    total_credits: sessions.reduce((acc, s) => acc + s.credits, 0),
-  });
-});
-
-// 13. GPA Simulation
-app.post("/api/simulate-gpa", (req: Request, res: Response) => {
-  const { student_id, simulated_courses } = req.body;
-  const result = simulateGPA(student_id || "FCDS20260001", simulated_courses || []);
-  res.json(result);
-});
-
-// 14. AI Tutor Chatbot with Hybrid Semantic Search + Gemini LLM
-app.post("/api/chat", async (req: Request, res: Response) => {
-  const { prompt, student_id, mbti, learning_style, temperature } = req.body;
-  if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
-    res.status(400).json({ error: "Prompt is required" });
-    return;
-  }
-
-  const student = getStudentById(student_id || "FCDS20260001");
-  const effectiveMbti = mbti || student.mbti;
-  const effectiveStyle = learning_style || student.learning_style;
-
-  // 1. High-Precision TF-IDF knowledge base search
-  const kbMatch = searchAcademicKnowledgeBase(prompt);
-  if (kbMatch && kbMatch.score >= 0.38) {
-    res.json({
-      answer: kbMatch.item.answer,
-      source: "Verified Knowledge Base",
-      confidence: Math.round(kbMatch.score * 100) / 100,
-      category: kbMatch.item.category,
-      tags: kbMatch.item.tags,
-      mbti_tailored: `${effectiveMbti} (${effectiveStyle})`,
-    });
-    return;
-  }
-
-  // 2. Real Gemini AI call via @google/genai if available
-  if (geminiClient) {
-    try {
-      const systemInstruction = `You are UniAssist, an advanced collegiate academic advisor and educational AI tutor for the Faculty of Computers & Artificial Intelligence.
-The student you are advising is:
-- Name: ${student.student_name}
-- ID: ${student.student_id}
-- Major: ${student.department_name}
-- Year: Year ${student.year_level}
-- CGPA: ${student.gpa.toFixed(2)} (${student.academic_standing})
-- MBTI Personality: ${effectiveMbti}
-- Preferred Learning Style: ${effectiveStyle}
-
-Guidelines:
-- Explain computer science, software engineering, AI, math, algorithms, and university regulations clearly, accurately, and pedagogically.
-- Adapt your tone and presentation to the student's MBTI (${effectiveMbti}) and learning style (${effectiveStyle}):
-  - For Visual learners: include structured ASCII diagrams, flowcharts, or structured markdown tables.
-  - For Kinesthetic learners: include clean, runnable code examples and interactive debugging exercises.
-  - For Auditory learners: use conversational explanations, clear analogies, and memorable verbal mnemonics.
-  - For Reading/Writing learners: provide detailed definitions, bulleted summaries, and references to academic literature.
-- Always be encouraging, rigorous, and professional.`;
-
-      const response = await geminiClient.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: prompt,
-        config: {
-          systemInstruction,
-          temperature: typeof temperature === "number" ? temperature : 0.4,
-        },
-      });
-
-      if (response && response.text) {
-        res.json({
-          answer: response.text,
-          source: "Gemini 2.5 Flash",
-          confidence: 0.95,
-          category: "AI Reasoning",
-          mbti_tailored: `${effectiveMbti} (${effectiveStyle})`,
-        });
-        return;
-      }
-    } catch (err: any) {
-      console.warn("Gemini call failed, falling back to local synthesizer:", err?.message || err);
-    }
-  }
-
-  // 3. Fallback: Intelligent Pedagogical Synthesizer
-  const fallbackAnswer = synthesizePedagogicalAnswer(
-    prompt,
-    student,
-    effectiveMbti,
-    effectiveStyle
-  );
-  res.json({
-    answer: fallbackAnswer,
-    source: "SIS Academic Engine",
-    confidence: 0.85,
-    category: "Academic Advising",
-    mbti_tailored: `${effectiveMbti} (${effectiveStyle})`,
-  });
-});
-
-// ---------------- VITE / STATIC INTEGRATION ---------------- //
+const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
-  if (!isProd) {
-    const { createServer: createViteServer } = await import("vite");
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+
+  // =========================================================================
+  // SYSTEM & OVERVIEW
+  // =========================================================================
+  app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok", phase: "Phase 3", timestamp: new Date().toISOString() });
+  });
+
+  app.get("/api/system-stats", (_req, res) => {
+    res.json(phase3Store.getSystemStats());
+  });
+
+  app.get("/api/admin/overview", (_req, res) => {
+    res.json(phase3Store.getAdminOverview());
+  });
+
+  // =========================================================================
+  // STUDENT ENDPOINTS
+  // =========================================================================
+  app.get("/api/students", (req, res) => {
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+    const department_id =
+      typeof req.query.department_id === "string" ? req.query.department_id : undefined;
+    const year_level = req.query.year_level ? Number(req.query.year_level) : undefined;
+    const standing = typeof req.query.standing === "string" ? req.query.standing : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 25;
+    const offset = req.query.offset ? Number(req.query.offset) : 0;
+
+    res.json(
+      phase3Store.getStudentsList({
+        search,
+        department_id,
+        year_level,
+        standing,
+        limit,
+        offset,
+      })
+    );
+  });
+
+  app.get("/api/students/:id", (req, res) => {
+    try {
+      res.json(phase3Store.getStudentDetail(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/analytics", (req, res) => {
+    try {
+      res.json(phase3Store.getStudentAnalytics(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/recommend", (req, res) => {
+    try {
+      const targetCredits = req.query.target_credits ? Number(req.query.target_credits) : 15;
+      res.json(phase3Store.getStudentRecommendations(req.params.id, targetCredits));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/degree-audit", (req, res) => {
+    try {
+      res.json(phase3Store.getStudentDegreeAudit(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/prerequisite-tree", (req, res) => {
+    try {
+      res.json(phase3Store.getPrerequisiteTree(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/students/:id/assignments", (req, res) => {
+    try {
+      res.json(phase3Store.getStudentAssignments(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/students/:id/assignments/:assignmentId/submit", (req, res) => {
+    try {
+      const record = phase3Store.submitStudentAssignment(
+        req.params.id,
+        req.params.assignmentId,
+        req.body || {}
+      );
+      res.json({ submission: record });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // COURSES & TIMETABLE ENDPOINTS
+  // =========================================================================
+  app.get("/api/courses", (_req, res) => {
+    res.json({ courses: phase3Store.courses });
+  });
+
+  app.get("/api/courses/timetables/personal", (req, res) => {
+    const studentId = typeof req.query.student_id === "string" ? req.query.student_id : "FCDS20260001";
+    res.json(phase3Store.getPersonalTimetable(studentId));
+  });
+
+  app.post("/api/courses/timetables/personal", (req, res) => {
+    const { student_id, course_ids } = req.body || {};
+    if (!student_id || !Array.isArray(course_ids)) {
+      res.status(400).json({ error: "student_id and course_ids[] required" });
+      return;
+    }
+    res.json(phase3Store.applyPersonalTimetable(student_id, course_ids));
+  });
+
+  app.get("/api/courses/timetables/groups", (req, res) => {
+    const departmentId =
+      typeof req.query.department_id === "string" ? req.query.department_id : "DSAI";
+    const yearLevel = req.query.year_level ? Number(req.query.year_level) : 1;
+    const groupId = req.query.group_id ? Number(req.query.group_id) : 1;
+    res.json(phase3Store.getGroupTimetable(departmentId, yearLevel, groupId));
+  });
+
+  app.post("/api/simulate-gpa", (req, res) => {
+    const { student_id, simulated_courses } = req.body || {};
+    if (!student_id || !Array.isArray(simulated_courses)) {
+      res.status(400).json({ error: "student_id and simulated_courses[] required" });
+      return;
+    }
+    res.json(phase3Store.simulateGPA(student_id, simulated_courses));
+  });
+
+  // =========================================================================
+  // INSTRUCTOR PORTAL ENDPOINTS (PHASE 3)
+  // =========================================================================
+  app.get("/api/instructors", (req, res) => {
+    const role = typeof req.query.role === "string" ? req.query.role : undefined;
+    const department_id =
+      typeof req.query.department_id === "string" ? req.query.department_id : undefined;
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+    res.json({ instructors: phase3Store.getInstructorsList({ role, department_id, search }) });
+  });
+
+  app.get("/api/instructor/:id/dashboard", (req, res) => {
+    try {
+      res.json(phase3Store.getInstructorDashboard(req.params.id));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/instructor/:id/sections/:sectionId/metadata", (req, res) => {
+    try {
+      const updated = phase3Store.updateSectionMetadata(
+        req.params.id,
+        req.params.sectionId,
+        req.body || {}
+      );
+      res.json({ metadata: updated });
+    } catch (err: any) {
+      res.status(403).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/instructor/:id/roster", (req, res) => {
+    try {
+      const sectionId = typeof req.query.section_id === "string" ? req.query.section_id : undefined;
+      res.json(phase3Store.getInstructorRoster(req.params.id, sectionId));
+    } catch (err: any) {
+      res.status(403).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/instructor/:id/students/:studentId", (req, res) => {
+    try {
+      res.json(phase3Store.getInstructorStudentProfile(req.params.id, req.params.studentId));
+    } catch (err: any) {
+      res.status(403).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/instructor/:id/assignments", (req, res) => {
+    try {
+      res.json({ assignments: phase3Store.getInstructorAssignments(req.params.id) });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/instructor/:id/assignments", (req, res) => {
+    try {
+      const created = phase3Store.createAssignment(req.params.id, req.body || {});
+      res.status(201).json({ assignment: created });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put("/api/instructor/:id/assignments/:assignmentId", (req, res) => {
+    try {
+      const updated = phase3Store.updateAssignment(
+        req.params.id,
+        req.params.assignmentId,
+        req.body || {}
+      );
+      res.json({ assignment: updated });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete("/api/instructor/:id/assignments/:assignmentId", (req, res) => {
+    try {
+      res.json(phase3Store.deleteAssignment(req.params.id, req.params.assignmentId));
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/instructor/:id/assignments/:assignmentId/submissions", (req, res) => {
+    try {
+      res.json(phase3Store.getAssignmentSubmissions(req.params.id, req.params.assignmentId));
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
+    }
+  });
+
+  app.post(
+    "/api/instructor/:id/assignments/:assignmentId/submissions/:studentId/grade",
+    (req, res) => {
+      try {
+        const graded = phase3Store.gradeSubmission(
+          req.params.id,
+          req.params.assignmentId,
+          req.params.studentId,
+          req.body || {}
+        );
+        res.json({ submission: graded });
+      } catch (err: any) {
+        res.status(400).json({ error: err.message });
+      }
+    }
+  );
+
+  // =========================================================================
+  // HYBRID GEMINI + 407-ITEM KNOWLEDGE BASE CHATBOT
+  // =========================================================================
+  app.post("/api/chat", async (req, res) => {
+    const { prompt, student_id, mbti, learning_style, temperature } = req.body || {};
+    if (!prompt || typeof prompt !== "string") {
+      res.status(400).json({ error: "prompt is required" });
+      return;
+    }
+
+    const detail = phase3Store.getStudentDetail(student_id || "FCDS20260001");
+    const student = detail.student;
+    const effMbti = mbti || student.mbti;
+    const effStyle = learning_style || student.learning_style;
+
+    // 1. Check verified 407-item QA Knowledge Base first
+    const kbMatch = phase3Store.searchKnowledgeBase(prompt);
+    if (kbMatch && kbMatch.score >= 0.45) {
+      res.json({
+        answer: kbMatch.item.returnstring,
+        source: "Verified Knowledge Base",
+        confidence: Math.min(0.99, Math.round(kbMatch.score * 100) / 100),
+        category: kbMatch.item.category,
+        tags: kbMatch.item.tags ? kbMatch.item.tags.split(",").map((t) => t.trim()) : [],
+        mbti_tailored: `${effMbti} (${effStyle})`,
+      });
+      return;
+    }
+
+    // 2. Call Gemini 2.5 Flash if GEMINI_API_KEY is configured
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (apiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        const sysContext = `You are UniAssist AI Tutor for Faculty of Computers & Data Science (FCDS).
+Student Context:
+- Name: ${student.student_name} (${student.student_id})
+- Department: ${student.department_name}, Year ${student.year_level}
+- GPA: ${student.gpa} (${student.academic_standing})
+- Completed Credits: ${student.completed_credits}
+- Personality & Learning Style: ${effMbti} / ${effStyle}
+${kbMatch ? `- Closest KB Note (${kbMatch.item.category}): ${kbMatch.item.returnstring}` : ""}
+Adapt your explanation tone to match ${effMbti} and ${effStyle}. Keep it concise, accurate, and actionable.`;
+
+        const response = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: prompt,
+          config: {
+            systemInstruction: sysContext,
+            temperature: typeof temperature === "number" ? temperature : 0.4,
+          },
+        });
+
+        const text = response.text || "I could not generate a response right now.";
+        res.json({
+          answer: text,
+          source: "Gemini 2.5 Flash",
+          confidence: 0.94,
+          category: "AI Academic Advising",
+          mbti_tailored: `${effMbti} (${effStyle})`,
+        });
+        return;
+      } catch (err) {
+        console.warn("[Gemini Chat Fallback]", err);
+      }
+    }
+
+    // 3. Deterministic fallback grounded in real student data + KB
+    const fallbackAnswer = kbMatch
+      ? `${kbMatch.item.returnstring}\n\n_(Adapted for ${student.student_name} — ${student.department_id} Year ${student.year_level}, GPA ${student.gpa.toFixed(2)}, ${effMbti} • ${effStyle})_`
+      : `Based on your ${student.department_name} (Year ${student.year_level}) record with ${student.gpa.toFixed(2)} GPA and ${student.completed_credits} completed credits, I recommend checking your Course Recommender tab for priority core/retake courses and your Tasks tab for upcoming deadlines.`;
+
+    res.json({
+      answer: fallbackAnswer,
+      source: "SIS Academic Engine",
+      confidence: 0.85,
+      category: kbMatch?.item.category || "Academic Advising",
+      mbti_tailored: `${effMbti} (${effStyle})`,
+    });
+  });
+
+  // =========================================================================
+  // VITE / STATIC SERVING
+  // =========================================================================
+  if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -296,16 +354,14 @@ async function startServer() {
   } else {
     const distPath = path.resolve(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (_req: Request, res: Response) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`[UniAssist SIS] Running at http://0.0.0.0:${PORT}`);
+    console.log(`UniAssist Phase 3 SIS Server running on http://localhost:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error("Server startup error:", err);
-});
+startServer();

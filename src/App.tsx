@@ -9,10 +9,15 @@ import { TimetableModuleView } from "./components/TimetableModuleView";
 import { DegreeAuditView } from "./components/DegreeAuditView";
 import { GPASimulatorView } from "./components/GPASimulatorView";
 import { ChatbotView } from "./components/ChatbotView";
+import { StudentAssignmentsView } from "./components/StudentAssignmentsView";
+import { InstructorPortalView } from "./components/InstructorPortalView";
+import { AdminDashboardView } from "./components/AdminDashboardView";
 import { StudentSwitcherModal } from "./components/StudentSwitcherModal";
 import { CourseDetailModal } from "./components/CourseDetailModal";
 import {
   Student,
+  UserRole,
+  StudentAssignment,
   CourseRecommendation,
   DegreeAudit,
   PrerequisiteNode,
@@ -26,6 +31,9 @@ import {
   fetchPrerequisiteTree,
   fetchAnalytics,
   fetchPersonalTimetable,
+  fetchStudentAssignments,
+  submitStudentAssignment,
+  applyPersonalSchedule,
 } from "./services/apiClient";
 import confetti from "canvas-confetti";
 
@@ -39,6 +47,8 @@ export default function App() {
   const [personalSessions, setPersonalSessions] = useState<TimetableSession[]>([]);
   const [proposedCourses, setProposedCourses] = useState<CourseRecommendation[]>([]);
 
+  const [activeRole, setActiveRole] = useState<UserRole>("student");
+  const [studentAssignments, setStudentAssignments] = useState<StudentAssignment[]>([]);
   const [activeTab, setActiveTab] = useState<string>("home");
   const [isSwitcherOpen, setIsSwitcherOpen] = useState<boolean>(false);
   const [isExpandedView, setIsExpandedView] = useState<boolean>(false);
@@ -61,13 +71,14 @@ export default function App() {
     async function loadData() {
       setLoading(true);
       try {
-        const [s, a, r, d, p, t] = await Promise.all([
+        const [s, a, r, d, p, t, asg] = await Promise.all([
           fetchStudentDetail(studentId),
           fetchAnalytics(studentId),
           fetchRecommendations(studentId, 8),
           fetchDegreeAudit(studentId),
           fetchPrerequisiteTree(studentId),
           fetchPersonalTimetable(studentId),
+          fetchStudentAssignments(studentId).catch(() => []),
         ]);
 
         if (isCurrent) {
@@ -77,6 +88,7 @@ export default function App() {
           setDegreeAudit(d);
           setPrerequisiteNodes(p);
           setPersonalSessions(t);
+          setStudentAssignments(asg);
           // auto-populate proposed courses with top 2 recommendations
           setProposedCourses(r.slice(0, 2));
         }
@@ -109,7 +121,16 @@ export default function App() {
   };
 
   // Apply proposed courses to timetable
-  const handleApplySchedule = () => {
+  const handleApplySchedule = async () => {
+    try {
+      const updated = await applyPersonalSchedule(
+        studentId,
+        proposedCourses.map((c) => c.course_id)
+      );
+      setPersonalSessions(updated);
+    } catch {
+      // keep existing UI behavior
+    }
     showToast(`Successfully registered ${proposedCourses.length} courses for Fall 2026!`);
     try {
       confetti({
@@ -119,6 +140,20 @@ export default function App() {
       });
     } catch (err) {}
     setActiveTab("timetable");
+  };
+
+  const handleRefreshStudentAssignments = async () => {
+    const updated = await fetchStudentAssignments(studentId).catch(() => []);
+    setStudentAssignments(updated);
+  };
+
+  const handleSubmitStudentAssignment = async (
+    assignmentId: string,
+    payload: { submission_text: string; submission_url?: string }
+  ) => {
+    await submitStudentAssignment(studentId, assignmentId, payload);
+    showToast("Assignment submitted!");
+    await handleRefreshStudentAssignments();
   };
 
   if (!student || loading) {
@@ -153,6 +188,11 @@ export default function App() {
         {/* Top Header */}
         <Header
           student={student}
+          activeRole={activeRole}
+          onChangeRole={(role) => {
+            setActiveRole(role);
+            if (role !== "student") setIsExpandedView(true);
+          }}
           onOpenSwitcher={() => setIsSwitcherOpen(true)}
           isExpandedView={isExpandedView}
           onToggleExpandedView={() => setIsExpandedView(!isExpandedView)}
@@ -161,55 +201,74 @@ export default function App() {
 
         {/* Main Content Views */}
         <main className="flex-1 overflow-y-auto">
-          {activeTab === "home" && (
-            <HomeView
-              student={student}
-              degreeAudit={degreeAudit}
-              analytics={analytics}
-              onSelectTab={setActiveTab}
-              onOpenSwitcher={() => setIsSwitcherOpen(true)}
-            />
+          {activeRole === "instructor" ? (
+            <InstructorPortalView onToast={showToast} />
+          ) : activeRole === "admin" ? (
+            <AdminDashboardView />
+          ) : (
+            <>
+              {activeTab === "home" && (
+                <HomeView
+                  student={student}
+                  degreeAudit={degreeAudit}
+                  analytics={analytics}
+                  onSelectTab={setActiveTab}
+                  onOpenSwitcher={() => setIsSwitcherOpen(true)}
+                />
+              )}
+
+              {activeTab === "analytics" && (
+                <AnalyticsView analytics={analytics} student={student} />
+              )}
+
+              {activeTab === "recommender" && (
+                <RecommenderView
+                  recommendations={recommendations}
+                  student={student}
+                  proposedCourses={proposedCourses}
+                  onToggleCourse={handleToggleCourse}
+                  onOpenCourseModal={(cid) => setInspectedCourseId(cid)}
+                  onApplySchedule={handleApplySchedule}
+                />
+              )}
+
+              {activeTab === "timetable" && (
+                <TimetableModuleView
+                  student={student}
+                  personalSessions={personalSessions}
+                  proposedCourses={proposedCourses}
+                />
+              )}
+
+              {activeTab === "tasks" && (
+                <StudentAssignmentsView
+                  studentId={student.student_id}
+                  assignments={studentAssignments}
+                  onRefresh={handleRefreshStudentAssignments}
+                  onSubmitAssignment={handleSubmitStudentAssignment}
+                />
+              )}
+
+              {activeTab === "roadmap" && (
+                <DegreeAuditView
+                  degreeAudit={degreeAudit}
+                  prerequisiteNodes={prerequisiteNodes}
+                  student={student}
+                  onOpenCourseModal={(cid) => setInspectedCourseId(cid)}
+                />
+              )}
+
+              {activeTab === "simulator" && <GPASimulatorView student={student} />}
+
+              {activeTab === "chat" && <ChatbotView student={student} />}
+            </>
           )}
-
-          {activeTab === "analytics" && (
-            <AnalyticsView analytics={analytics} student={student} />
-          )}
-
-          {activeTab === "recommender" && (
-            <RecommenderView
-              recommendations={recommendations}
-              student={student}
-              proposedCourses={proposedCourses}
-              onToggleCourse={handleToggleCourse}
-              onOpenCourseModal={(cid) => setInspectedCourseId(cid)}
-              onApplySchedule={handleApplySchedule}
-            />
-          )}
-
-          {activeTab === "timetable" && (
-            <TimetableModuleView
-              student={student}
-              personalSessions={personalSessions}
-              proposedCourses={proposedCourses}
-            />
-          )}
-
-          {activeTab === "roadmap" && (
-            <DegreeAuditView
-              degreeAudit={degreeAudit}
-              prerequisiteNodes={prerequisiteNodes}
-              student={student}
-              onOpenCourseModal={(cid) => setInspectedCourseId(cid)}
-            />
-          )}
-
-          {activeTab === "simulator" && <GPASimulatorView student={student} />}
-
-          {activeTab === "chat" && <ChatbotView student={student} />}
         </main>
 
-        {/* Bottom Floating Navigation */}
-        <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+        {/* Bottom Floating Navigation (Student Mode) */}
+        {activeRole === "student" && (
+          <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+        )}
 
         {/* Student Switcher Modal */}
         <StudentSwitcherModal

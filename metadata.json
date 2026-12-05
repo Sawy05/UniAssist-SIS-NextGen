@@ -1,6 +1,5 @@
 {
   "name": "UniAssist SIS — Next-Gen Student Information & Advising System",
-  "description": "Production-grade Student Information System inspired by Sawy05/SIS_GradutionProject. Features intelligent course recommendations, interactive degree audit DAG, what-if GPA simulator, timetable scheduler, and MBTI-tailored AI tutor.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "description": "Phase 3 Full-Stack Academic Advising, CP-SAT Timetable Scheduling, Instructor Coursework & Grading Portal, and Gemini 2.5 + 407-item KB AI Tutor powered by 5,000 real student records.",
+  "requestFramePermissions": []
 }

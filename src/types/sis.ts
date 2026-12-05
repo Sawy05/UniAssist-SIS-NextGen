@@ -246,3 +246,170 @@ export interface GPASimulationResult {
   projected_standing: AcademicStanding;
   honors_status: string;
 }
+
+// ============================================================================
+// PHASE 3: INSTRUCTOR, ASSIGNMENTS, GRADING & ADMIN TYPES
+// ============================================================================
+
+export type UserRole = "student" | "instructor" | "admin";
+
+export interface Instructor {
+  instructor_id: string;
+  instructor_name: string;
+  department_id: string;
+  email: string;
+  office_location: string;
+  role: "Professor" | "TA" | string;
+  max_weekly_slots: number;
+  assigned_sections_count?: number;
+}
+
+export interface SectionMetadata {
+  section_id: string;
+  notes: string;
+  syllabus_url: string;
+  office_hours: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface InstructorSection {
+  section_id: string;
+  course_id: string;
+  course_name: string;
+  department_id: string;
+  year_level: number;
+  credits: number;
+  section_number: string;
+  instructor_id: string;
+  ta_instructor_id: string | null;
+  max_capacity: number;
+  enrolled_count: number;
+  actual_enrolled: number;
+  group_number: number | null;
+  lab_subgroup: string | null;
+  assignment_role: "Lead Professor" | "Teaching Assistant";
+  sessions: TimetableSession[];
+  metadata: SectionMetadata | null;
+}
+
+export interface InstructorDashboardData {
+  instructor: Instructor;
+  sections: InstructorSection[];
+  timetable_sessions: TimetableSession[];
+  stats: {
+    total_sections: number;
+    total_students: number;
+    total_weekly_sessions: number;
+    total_assignments: number;
+  };
+}
+
+export interface InstructorRosterStudent {
+  student_id: string;
+  student_name: string;
+  email: string;
+  department_id: string;
+  year_level: number;
+  gpa: number;
+  academic_standing: string;
+  section_id: string;
+  section_number: string;
+  course_id: string;
+  course_name: string;
+  attendance_pct: number;
+  assignment_completion_pct: number;
+  late_submissions: number;
+}
+
+export interface StudentAssignment {
+  assignment_id: string;
+  course_id: string;
+  course_name: string;
+  section_id: string;
+  section_number: string;
+  instructor_id: string;
+  instructor_name: string;
+  title: string;
+  description: string;
+  assignment_type: "homework" | "quiz" | "project" | "lab" | "midterm";
+  due_at: string;
+  max_score: number;
+  allow_late: boolean;
+  status: "published" | "draft" | "closed";
+  submission_status: "pending" | "submitted" | "late" | "graded";
+  submission_text: string;
+  submission_url: string;
+  submitted_at: string | null;
+  is_late: boolean;
+  score: number | null;
+  feedback: string;
+}
+
+export interface InstructorAssignment {
+  assignment_id: string;
+  course_id: string;
+  course_name: string;
+  instructor_id: string;
+  title: string;
+  description: string;
+  assignment_type: "homework" | "quiz" | "project" | "lab" | "midterm";
+  due_at: string;
+  max_score: number;
+  allow_late: boolean;
+  status: "published" | "draft" | "closed";
+  section_ids: string[];
+  total_students: number;
+  submitted_count: number;
+  graded_count: number;
+  late_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssignmentSubmissionRow {
+  student_id: string;
+  student_name: string;
+  email: string;
+  section_id: string;
+  section_number: string;
+  status: "not_submitted" | "submitted" | "late" | "graded";
+  submission_id: string | null;
+  submission_text: string;
+  submission_url: string;
+  submitted_at: string | null;
+  is_late: boolean;
+  score: number | null;
+  feedback: string;
+  graded_at: string | null;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    total_students: number;
+    total_courses: number;
+    total_instructors: number;
+    total_sections: number;
+    total_sessions: number;
+    total_registrations: number;
+    total_grades_logged: number;
+    knowledge_base_qa_count: number;
+    active_assignments: number;
+    departments: Department[];
+  };
+  standings: Record<string, number>;
+  department_enrollment: Record<string, number>;
+  instructor_breakdown: { professors: number; tas: number };
+  published_timetables: Array<{
+    timetable_id: string;
+    academic_year: string;
+    semester: string;
+    status: string;
+    solver_status: string;
+    objective_score: number | null;
+    wall_time_ms: number | null;
+    constraint_audit_passed: number;
+  }>;
+  assignments_count: number;
+  submissions_count: number;
+}

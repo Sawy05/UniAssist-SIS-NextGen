@@ -1,5 +1,5 @@
 import React from "react";
-import { Student } from "../types/sis";
+import { Student, UserRole } from "../types/sis";
 import {
   GraduationCap,
   Users,
@@ -13,6 +13,8 @@ import {
 
 interface HeaderProps {
   student: Student;
+  activeRole: UserRole;
+  onChangeRole: (role: UserRole) => void;
   onOpenSwitcher: () => void;
   isExpandedView: boolean;
   onToggleExpandedView: () => void;
@@ -21,6 +23,8 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   student,
+  activeRole,
+  onChangeRole,
   onOpenSwitcher,
   isExpandedView,
   onToggleExpandedView,
@@ -57,6 +61,27 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Action Controls & Student Pill */}
         <div className="flex items-center gap-2">
+          {/* Phase 3 Role Switcher */}
+          <div className="flex items-center bg-slate-950/90 border border-slate-800 rounded-xl p-0.5">
+            {(["student", "instructor", "admin"] as UserRole[]).map((role) => (
+              <button
+                key={role}
+                onClick={() => onChangeRole(role)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-all cursor-pointer ${
+                  activeRole === role
+                    ? role === "instructor"
+                      ? "bg-emerald-600 text-white shadow"
+                      : role === "admin"
+                      ? "bg-cyan-600 text-white shadow"
+                      : "bg-indigo-600 text-white shadow"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {role}
+              </button>
+            ))}
+          </div>
+
           {/* Viewport Toggle (Mobile Shell vs Desktop Mode) */}
           <button
             onClick={onToggleExpandedView}
@@ -77,47 +102,49 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Student Profile Switcher Trigger */}
-          <button
-            onClick={onOpenSwitcher}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700/80 transition-all group cursor-pointer"
-            title="Switch Active Student Persona"
-          >
-            <div className="relative">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center text-xs font-bold text-white shadow-inner">
-                {student.student_name
-                  .split(" ")
-                  .slice(0, 2)
-                  .map((n) => n[0])
-                  .join("")}
+          {activeRole === "student" && (
+            <button
+              onClick={onOpenSwitcher}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700/80 transition-all group cursor-pointer"
+              title="Switch Active Student Persona"
+            >
+              <div className="relative">
+                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center text-xs font-bold text-white shadow-inner">
+                  {student.student_name
+                    .split(" ")
+                    .slice(0, 2)
+                    .map((n) => n[0])
+                    .join("")}
+                </div>
+                {isAtRisk ? (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-slate-900" />
+                ) : (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-900" />
+                )}
               </div>
-              {isAtRisk ? (
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-slate-900" />
-              ) : (
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-900" />
-              )}
-            </div>
 
-            <div className="text-left hidden xs:block">
-              <div className="text-xs font-semibold text-slate-200 group-hover:text-white flex items-center gap-1">
-                <span className="max-w-[100px] truncate">{student.student_name.split(" ")[0]}</span>
-                <Users className="w-3 h-3 text-slate-400 group-hover:text-indigo-400" />
+              <div className="text-left hidden xs:block">
+                <div className="text-xs font-semibold text-slate-200 group-hover:text-white flex items-center gap-1">
+                  <span className="max-w-[100px] truncate">{student.student_name.split(" ")[0]}</span>
+                  <Users className="w-3 h-3 text-slate-400 group-hover:text-indigo-400" />
+                </div>
+                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <span>GPA</span>
+                  <span
+                    className={`font-mono font-bold ${
+                      student.gpa >= 3.65
+                        ? "text-emerald-400"
+                        : student.gpa >= 2.0
+                        ? "text-blue-400"
+                        : "text-amber-400"
+                    }`}
+                  >
+                    {student.gpa.toFixed(2)}
+                  </span>
+                </div>
               </div>
-              <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                <span>GPA</span>
-                <span
-                  className={`font-mono font-bold ${
-                    student.gpa >= 3.65
-                      ? "text-emerald-400"
-                      : student.gpa >= 2.0
-                      ? "text-blue-400"
-                      : "text-amber-400"
-                  }`}
-                >
-                  {student.gpa.toFixed(2)}
-                </span>
-              </div>
-            </div>
-          </button>
+            </button>
+          )}
         </div>
       </div>
     </header>

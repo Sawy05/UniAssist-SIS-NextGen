@@ -247,3 +247,194 @@ export async function sendChatMessage(
     };
   }
 }
+
+// ============================================================================
+// PHASE 3: INSTRUCTOR, ASSIGNMENTS & ADMIN API CLIENT
+// ============================================================================
+
+import type {
+  Instructor,
+  InstructorDashboardData,
+  InstructorRosterStudent,
+  InstructorAssignment,
+  AssignmentSubmissionRow,
+  StudentAssignment,
+  AdminOverviewData,
+  SectionMetadata,
+} from "../types/sis";
+
+export async function applyPersonalSchedule(
+  studentId: string,
+  courseIds: string[]
+): Promise<TimetableSession[]> {
+  const res = await fetch(`${API_BASE}/api/courses/timetables/personal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ student_id: studentId, course_ids: courseIds }),
+  });
+  if (!res.ok) throw new Error("Failed to save personal schedule");
+  const data = await res.json();
+  return data.sessions;
+}
+
+export async function fetchStudentAssignments(studentId: string): Promise<StudentAssignment[]> {
+  const res = await fetch(`${API_BASE}/api/students/${studentId}/assignments`);
+  if (!res.ok) throw new Error("Failed to load assignments");
+  const data = await res.json();
+  return data.assignments || [];
+}
+
+export async function submitStudentAssignment(
+  studentId: string,
+  assignmentId: string,
+  payload: { submission_text: string; submission_url?: string }
+) {
+  const res = await fetch(`${API_BASE}/api/students/${studentId}/assignments/${assignmentId}/submit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Submission failed");
+  }
+  return await res.json();
+}
+
+export async function fetchInstructors(opts?: {
+  role?: string;
+  department_id?: string;
+  search?: string;
+}): Promise<Instructor[]> {
+  const params = new URLSearchParams();
+  if (opts?.role) params.set("role", opts.role);
+  if (opts?.department_id) params.set("department_id", opts.department_id);
+  if (opts?.search) params.set("search", opts.search);
+  const res = await fetch(`${API_BASE}/api/instructors?${params.toString()}`);
+  if (!res.ok) throw new Error("Failed to fetch instructors");
+  const data = await res.json();
+  return data.instructors || [];
+}
+
+export async function fetchInstructorDashboard(
+  instructorId: string
+): Promise<InstructorDashboardData> {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/dashboard`);
+  if (!res.ok) throw new Error("Failed to fetch instructor dashboard");
+  return await res.json();
+}
+
+export async function updateSectionMetadata(
+  instructorId: string,
+  sectionId: string,
+  payload: { notes?: string; syllabus_url?: string; office_hours?: string }
+): Promise<SectionMetadata> {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/sections/${sectionId}/metadata`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Failed to update section metadata");
+  }
+  const data = await res.json();
+  return data.metadata;
+}
+
+export async function fetchInstructorRoster(
+  instructorId: string,
+  sectionId?: string
+): Promise<InstructorRosterStudent[]> {
+  const q = sectionId ? `?section_id=${encodeURIComponent(sectionId)}` : "";
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/roster${q}`);
+  if (!res.ok) throw new Error("Failed to load roster");
+  const data = await res.json();
+  return data.students || [];
+}
+
+export async function fetchInstructorStudentProfile(instructorId: string, studentId: string) {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/students/${studentId}`);
+  if (!res.ok) throw new Error("Failed to load student profile");
+  return await res.json();
+}
+
+export async function fetchInstructorAssignments(
+  instructorId: string
+): Promise<InstructorAssignment[]> {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/assignments`);
+  if (!res.ok) throw new Error("Failed to load instructor assignments");
+  const data = await res.json();
+  return data.assignments || [];
+}
+
+export async function createInstructorAssignment(
+  instructorId: string,
+  payload: {
+    course_id: string;
+    section_ids: string[];
+    title: string;
+    description?: string;
+    assignment_type?: "homework" | "quiz" | "project" | "lab" | "midterm";
+    due_at: string;
+    max_score?: number;
+    allow_late?: boolean;
+  }
+) {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/assignments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Failed to create assignment");
+  }
+  return await res.json();
+}
+
+export async function deleteInstructorAssignment(instructorId: string, assignmentId: string) {
+  const res = await fetch(`${API_BASE}/api/instructor/${instructorId}/assignments/${assignmentId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("Failed to delete assignment");
+  return await res.json();
+}
+
+export async function fetchAssignmentSubmissions(
+  instructorId: string,
+  assignmentId: string
+): Promise<{ assignment: InstructorAssignment; submissions: AssignmentSubmissionRow[] }> {
+  const res = await fetch(
+    `${API_BASE}/api/instructor/${instructorId}/assignments/${assignmentId}/submissions`
+  );
+  if (!res.ok) throw new Error("Failed to load submissions");
+  return await res.json();
+}
+
+export async function gradeAssignmentSubmission(
+  instructorId: string,
+  assignmentId: string,
+  studentId: string,
+  payload: { score: number; feedback: string }
+) {
+  const res = await fetch(
+    `${API_BASE}/api/instructor/${instructorId}/assignments/${assignmentId}/submissions/${studentId}/grade`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Grading failed");
+  }
+  return await res.json();
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverviewData> {
+  const res = await fetch(`${API_BASE}/api/admin/overview`);
+  if (!res.ok) throw new Error("Failed to load admin overview");
+  return await res.json();
+}
